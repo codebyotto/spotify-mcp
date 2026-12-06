@@ -87,3 +87,6 @@ src/spotify_mcp/
   models.py   compact output models + mappers
 tests/        pytest tests; tools are called through MCP (fastmcp.Client), Spotify is mocked with respx
 ```
+
+## License
+[MIT](LICENSE)

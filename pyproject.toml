@@ -3,6 +3,8 @@ name = "spotify-mcp"
 version = "0.1.0"
 description = "MCP server (FastMCP, stdio) that lets an agent search Spotify tracks and build playlists."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.2",
