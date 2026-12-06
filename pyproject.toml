@@ -1,0 +1,34 @@
+[project]
+name = "spotify-mcp"
+version = "0.1.0"
+description = "MCP server (FastMCP, stdio) that lets an agent search Spotify tracks and build playlists."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=4.2",
+    "httpx>=0.27",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+spotify-mcp = "spotify_mcp.server:main"
+spotify-mcp-login = "spotify_mcp.auth:login_cli"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "respx>=0.21",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/spotify_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

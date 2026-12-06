@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "spotify": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "<ABSOLUTE_PATH_TO_REPO>",
+        "spotify-mcp"
+      ],
+      "env": {
+        "SPOTIFY_CLIENT_ID": "<your-spotify-client-id>",
+        "SPOTIFY_REDIRECT_URI": "http://127.0.0.1:8888/callback"
+      }
+    }
+  }
+}
