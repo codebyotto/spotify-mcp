@@ -18,10 +18,13 @@ It targets the Spotify Web API **after the February 2026 Development Mode change
 | `get_my_top_tracks(time_range="short_term", limit=50, offset=0)` | Lists your most played tracks for about 4 weeks, 6 months or a year. | read-only, idempotent, open-world |
 | `create_playlist(name, description="", public=false)` | Creates an empty playlist. Reads it back and reports what Spotify actually stored, with `warnings` if that differs from the request. | write, not destructive, **not idempotent**, open-world |
 | `add_tracks_to_playlist(playlist_id, track_uris, position=null, dry_run=true)` | Previews (the default) or performs adding 1–20 tracks. Both modes first check that the playlist exists and is editable and that every track exists. | write, not destructive, **not idempotent**, open-world |
+| `remove_tracks_from_playlist(playlist_id, track_uris, dry_run=true)` | Previews (the default) or removes 1–20 tracks from a playlist. Validates playlist exists, is editable, and all tracks exist. **Idempotent**: repeating with same URIs has no further effect. | write, **destructive**, idempotent, open-world |
 
 Typical chain: `search_tracks` (or a history tool) → `list_my_playlists` or `create_playlist` → `add_tracks_to_playlist(dry_run=true)` → you confirm → the same call with `dry_run=false`.
 
-Track `uri` values from the read tools go into `add_tracks_to_playlist.track_uris`. Playlist `id` values from `list_my_playlists` or `create_playlist` go into `add_tracks_to_playlist.playlist_id`.
+To remove tracks: `list_my_playlists` → `remove_tracks_from_playlist(dry_run=true)` → you confirm → the same call with `dry_run=false`.
+
+Track `uri` values from the read tools go into `add_tracks_to_playlist.track_uris` and `remove_tracks_from_playlist.track_uris`. Playlist `id` values from `list_my_playlists` or `create_playlist` go into `add_tracks_to_playlist.playlist_id` and `remove_tracks_from_playlist.playlist_id`.
 
 ## Requirements
 - [uv](https://docs.astral.sh/uv/) and Python ≥ 3.12.
@@ -61,9 +64,10 @@ Requested scopes:
    - `.mcp.json` is git-ignored because it contains the Client ID.
    - If the `env` block is left out, the server falls back to this repository's `.env`.
 3. Start `claude` and approve the `spotify` server.
-4. `/mcp` should show `spotify · connected` with 6 tools.
+4. `/mcp` should show `spotify · connected` with 7 tools.
 
-Then you can ask things like: *"Find five songs like my top tracks from the last month and put them in a new private playlist called Discoveries. Show me what you'll add first."*
+Then you can ask things like: *"Find five songs like my top tracks from the last month and put them in a new private playlist called Discoveries. Show me what you'll add first."*  
+Or: *"Remove 'Never Gonna Give You Up' from my 'Rickroll' playlist. Preview first."*
 
 ## Design notes
 - **Auth.** OAuth Authorization Code with PKCE.
@@ -75,12 +79,12 @@ Then you can ask things like: *"Find five songs like my top tracks from the last
   - A `429` is not retried silently: the agent gets `Retry-After` and decides.
 - **Inputs.** Schema bounds and patterns reject wrong input before any API call: Spotify's real `limit` ranges, a 22-character playlist ID, `spotify:track:` URIs, and 1–20 tracks per call.
 - **Outputs.** Compact pydantic models keep only names and IDs; images, hrefs and markets are dropped.
-- **Safety.** Writes only add; nothing is removed or overwritten. `add_tracks_to_playlist` defaults to a dry run, and `create_playlist` reads the playlist back because Spotify can echo `public=false` for a playlist it stores as public.
+- **Safety.** `add_tracks_to_playlist` and `create_playlist` only add; `remove_tracks_from_playlist` removes tracks (defaults to dry run). All write tools validate playlist ownership and track existence before making changes.
 
 ## Layout
 ```
 src/spotify_mcp/
-  server.py   FastMCP instance + the 6 tools; main() serves stdio
+  server.py   FastMCP instance + the 7 tools; main() serves stdio
   client.py   async httpx wrapper: auth header, 401 refresh-retry, error mapping
   auth.py     PKCE login CLI, token store (0600), refresh
   errors.py   error categories + agent-facing messages
