@@ -42,6 +42,71 @@ Track `uri` values from the read tools go into `add_tracks_to_playlist.track_uri
 
 The tests are fully mocked with `respx`, so they need no network and no credentials.
 
+---
+
+## 🚀 Quick Start: Auto-start MCP with OpenCode
+
+### Option 1: Project-local `.mcp.json` (recommended)
+The repo includes a configured `.mcp.json` (git-ignored). OpenCode auto-loads it when you start a session in this directory:
+
+```bash
+cd /home/od/coding/spotify-mcp
+opencode  # or claude, etc.
+# MCP server starts automatically via .mcp.json
+```
+
+### Option 2: User-level MCP config (works from any directory)
+Add to `~/.config/opencode/mcp.json` (or `~/.claude/mcp.json` for Claude Code):
+
+```json
+{
+  "mcpServers": {
+    "spotify": {
+      "command": "uv",
+      "args": ["run", "--directory", "/home/od/coding/spotify-mcp", "spotify-mcp"],
+      "env": { "SPOTIFY_CLIENT_ID": "cd49edae010e41d791a5462605be15fd" }
+    }
+  }
+}
+```
+
+Then the `spotify` server is available in **any** OpenCode/Claude session.
+
+### Option 3: Shell alias for manual control
+Add to `~/.bashrc` / `~/.zshrc`:
+
+```bash
+alias spotify-mcp-start='cd /home/od/coding/spotify-mcp && uv run spotify-mcp'
+alias spotify-mcp-check='cd /home/od/coding/spotify-mcp && uv run spotify-mcp-login --check'
+```
+
+Then anytime: `spotify-mcp-start` (runs in foreground, Ctrl+C to stop).
+
+### Option 4: systemd user service (Linux, auto-start on login)
+```bash
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/spotify-mcp.service <<'EOF'
+[Unit]
+Description=Spotify MCP Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/od/coding/spotify-mcp
+ExecStart=/home/od/.local/bin/uv run spotify-mcp
+Restart=on-failure
+Environment=SPOTIFY_CLIENT_ID=cd49edae010e41d791a5462605be15fd
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now spotify-mcp
+# Logs: journalctl --user -u spotify-mcp -f
+```
+
+> **Note**: The server uses stdio transport, so it must be launched *by* your MCP client (OpenCode, Claude Code). Options 1–2 do this automatically. Options 3–4 are for manual/background use with a client that connects to a running process.
+
 ## Spotify setup (one time)
 1. Go to <https://developer.spotify.com/dashboard> and choose **Create app**.
    - Under *Which API/SDKs are you planning to use?*, tick **Web API**.
