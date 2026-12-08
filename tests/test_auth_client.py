@@ -147,3 +147,41 @@ async def test_me_is_cached(client, spotify_api):
     await client.me()
     await client.me()
     assert route.call_count == 1
+
+
+# ------------------------------------------------------------------ token refresh race
+async def test_concurrent_401_triggers_single_refresh(client, spotify_api, settings):
+    """When multiple concurrent requests get 401, only one refresh should happen."""
+    # First call returns 401, second succeeds with new token
+    call_count = {"n": 0}
+
+    def me_side_effect(request):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            return httpx.Response(401, json={"error": {"status": 401, "message": "expired"}})
+        return httpx.Response(200, json={"id": "me1"})
+
+    spotify_api.get(f"{API_BASE}/me").mock(side_effect=me_side_effect)
+
+    token_route = spotify_api.post(TOKEN_URL).respond(
+        200, json={"access_token": "new-access", "refresh_token": "refresh-2", "expires_in": 3600}
+    )
+
+    # Fire 5 concurrent requests - all should get 401 on first try
+    import asyncio
+
+    async def one_request():
+        return await client.request("GET", "/me")
+
+    results = await asyncio.gather(*[one_request() for _ in range(5)])
+
+    # All should succeed with the same new token
+    assert all(r == {"id": "me1"} for r in results)
+
+    # Token endpoint should only be called ONCE despite 5 concurrent 401s
+    assert token_route.call_count == 1
+
+    # Verify the rotated token was saved
+    saved = json.loads(settings.token_path.read_text())
+    assert saved["access_token"] == "new-access"
+    assert saved["refresh_token"] == "refresh-2"

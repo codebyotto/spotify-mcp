@@ -26,6 +26,7 @@ from .models import (
     PlayedTrack,
     RankedTrack,
     RecentlyPlayedResult,
+    RemoveTracksResult,
     SearchTracksResult,
     TopTracksResult,
     TrackSummary,
@@ -40,6 +41,8 @@ To learn the user's taste, use get_my_top_tracks / get_recently_played.
 Typical chain: search_tracks -> (list_my_playlists | create_playlist) ->
 add_tracks_to_playlist (dry_run=true first, then dry_run=false after the user
 confirms). IDs and URIs must come from the outputs of these tools.
+Use get_me to identify the current user. Use remove_tracks_from_playlist
+to delete tracks from a playlist (dry_run=true first to preview).
 """
 
 # mask_error_details: unexpected exceptions (bugs) reach the agent as a generic
@@ -319,6 +322,15 @@ WRITE_ADDITIVE = ToolAnnotations(
     open_world_hint=True,
 )
 
+WRITE_DESTRUCTIVE = ToolAnnotations(
+    read_only_hint=False,
+    # Removes data from the user's playlist.
+    destructive_hint=True,
+    # Repeating the same call with same URIs has no further effect (idempotent for those URIs).
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
 PLAYLIST_ID_PATTERN = r"^[0-9A-Za-z]{22}$"
 TRACK_URI_PATTERN = r"^spotify:track:[0-9A-Za-z]{22}$"
 MAX_TRACKS_PER_CALL = 20
@@ -564,6 +576,116 @@ async def add_tracks_to_playlist(
         message=(
             f"Added {len(tracks)} track(s) to {playlist.name!r} {where}. Do not call again with "
             "the same arguments unless the user wants duplicates."
+        ),
+    )
+
+
+# ----------------------------------------------------------------------------- remove_tracks_from_playlist
+MAX_REMOVE_TRACKS_PER_CALL = 20
+REMOVE_TRACK_URI_PATTERN = r"^spotify:track:[0-9A-Za-z]{22}$"
+
+
+@mcp.tool(
+    annotations=WRITE_DESTRUCTIVE.model_copy(update={"title": "Remove tracks from a playlist (dry run by default)"})
+)
+async def remove_tracks_from_playlist(
+    playlist_id: Annotated[
+        str,
+        Field(
+            pattern=PLAYLIST_ID_PATTERN,
+            description=(
+                "22-character Spotify playlist ID: the `id` field from list_my_playlists or "
+                "create_playlist (not a name, URL or spotify:playlist: URI). The playlist must "
+                "have can_edit=true."
+            ),
+        ),
+    ],
+    track_uris: Annotated[
+        list[Annotated[str, Field(pattern=REMOVE_TRACK_URI_PATTERN)]],
+        Field(
+            min_length=1,
+            max_length=MAX_REMOVE_TRACKS_PER_CALL,
+            description=(
+                "Track URIs (spotify:track:<22-char id>) to remove. 1-20 per call. "
+                "All occurrences of each URI will be removed from the playlist."
+            ),
+        ),
+    ],
+    dry_run: Annotated[
+        bool,
+        Field(
+            description=(
+                "true (default): only validate and preview; nothing changes. false: actually remove "
+                "the tracks. Use false only after showing the preview to the user and getting "
+                "confirmation."
+            )
+        ),
+    ] = True,
+) -> RemoveTracksResult:
+    """Preview (dry_run=true, the default) or perform removing tracks from one of the user's playlists.
+
+    Both modes check that the playlist exists, that the user can edit it, and that every track
+    URI exists. A dry run changes nothing. With dry_run=false the tracks are removed from the
+    live playlist. This is idempotent for the given URIs: repeating the call with the same URIs
+    has no further effect once they're gone.
+    Recommended flow: list_my_playlists/get_playlist_tracks -> this tool with
+    dry_run=true -> user confirms -> same arguments with dry_run=false.
+    """
+    client = get_client()
+    with agent_errors(PLAYLIST_ID_HINTS):
+        me = await client.me()
+        raw_playlist = await client.request(
+            "GET", f"/playlists/{playlist_id}", resource=f"playlist '{playlist_id}'"
+        )
+        playlist = playlist_summary(raw_playlist, me.get("id", ""))
+        if not playlist.can_edit:
+            raise SpotifyError(
+                ErrorCategory.PERMISSION_DENIED,
+                f"Playlist {playlist.name!r} ({playlist_id}) is owned by {playlist.owner} and is not "
+                "collaborative, so the user cannot remove tracks from it. Nothing was removed.",
+            )
+
+    with agent_errors():
+        tracks = await _resolve_tracks(client, track_uris)
+
+    warnings: list[str] = []
+    dupes = sorted({u for u in track_uris if track_uris.count(u) > 1})
+    if dupes:
+        warnings.append(f"track_uris contains duplicates; each unique URI will be removed once: {dupes}")
+
+    if dry_run:
+        return RemoveTracksResult(
+            dry_run=True,
+            playlist=playlist,
+            tracks=tracks,
+            snapshot_id=None,
+            warnings=warnings,
+            message=(
+                f"Dry run: nothing was changed. Would remove {len(tracks)} unique track(s) from "
+                f"{playlist.name!r}. Show this to the user; if they confirm, call again "
+                "with the same arguments and dry_run=false."
+            ),
+        )
+
+    # Spotify's remove endpoint uses POST /playlists/{id}/tracks with "tracks" array of objects
+    # Each object: {"uri": "spotify:track:...", "positions": [optional list of indices]}
+    # We omit positions to remove all occurrences.
+    body: dict = {"tracks": [{"uri": uri} for uri in track_uris]}
+    with agent_errors(PLAYLIST_ID_HINTS):
+        result = await client.request(
+            "DELETE", f"/playlists/{playlist_id}/tracks", json=body, resource=f"playlist '{playlist_id}'"
+        )
+    if playlist.item_count is not None:
+        playlist.item_count = max(0, playlist.item_count - len(tracks))
+    return RemoveTracksResult(
+        dry_run=False,
+        playlist=playlist,
+        tracks=tracks,
+        snapshot_id=result.get("snapshot_id"),
+        warnings=warnings,
+        message=(
+            f"Removed {len(tracks)} track(s) from {playlist.name!r}. "
+            "Repeating with the same URIs will have no further effect."
         ),
     )
 

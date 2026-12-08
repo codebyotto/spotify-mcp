@@ -105,6 +105,15 @@ class AddTracksResult(BaseModel):
     message: str = Field(description="What happened and what to do next.")
 
 
+class RemoveTracksResult(BaseModel):
+    dry_run: bool = Field(description="True if nothing was changed (preview only).")
+    playlist: PlaylistSummary
+    tracks: list[TrackSummary] = Field(description="Tracks that would be removed (dry run) or were removed, in order.")
+    snapshot_id: str | None = Field(description="Playlist version after the change (only for real removes).")
+    warnings: list[str] = Field(default_factory=list)
+    message: str = Field(description="What happened and what to do next.")
+
+
 # ----------------------------------------------------------------------------- mappers
 def _format_duration(ms: int | None) -> str:
     if not ms:

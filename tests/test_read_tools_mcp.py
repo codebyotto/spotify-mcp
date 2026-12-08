@@ -195,3 +195,45 @@ async def test_search_pages_internally_and_removes_duplicates(mcp_client, spotif
     assert [t["rank"] for t in data["tracks"]][-3:] == [13, 14, 15]
     assert data["duplicates_removed"] == 2
     assert data["next_offset"] is None
+
+
+# ------------------------------------------------------------------ large playlist pagination
+async def test_list_my_playlists_handles_large_item_count(mcp_client, spotify_api):
+    """Playlist with 1000+ tracks should report item_count correctly (uses items.total)."""
+    spotify_api.get(f"{API_BASE}/me").respond(200, json=ME)
+    large_pl = _playlist("L" * 22, "Huge Playlist", "me1", total=1500)
+    spotify_api.get(f"{API_BASE}/me/playlists").respond(
+        200, json={"items": [large_pl], "total": 1, "next": None}
+    )
+    result = await mcp_client.call_tool("list_my_playlists", {})
+    data = result.structured_content
+    assert data["playlists"][0]["item_count"] == 1500
+    assert data["playlists"][0]["can_edit"] is True
+
+
+async def test_add_tracks_to_playlist_validates_position_against_large_count(mcp_client, spotify_api):
+    """Position validation should work with large playlists (1000+ items)."""
+    PL_ID = "P" * 22
+    T1 = "T" * 22
+    spotify_api.get(f"{API_BASE}/me").respond(200, json=ME)
+    # Playlist with 2000 items
+    spotify_api.get(f"{API_BASE}/playlists/{PL_ID}").respond(
+        200, json=_playlist(PL_ID, "Large", "me1", total=2000)
+    )
+    spotify_api.get(f"{API_BASE}/tracks/{T1}").respond(200, json=_track(T1, "Track"))
+
+    # Position at end should work
+    result = await mcp_client.call_tool(
+        "add_tracks_to_playlist",
+        {"playlist_id": PL_ID, "track_uris": [f"spotify:track:{T1}"], "position": 2000},
+    )
+    assert result.structured_content["position"] == 2000
+
+    # Position beyond end should be rejected
+    result = await mcp_client.call_tool(
+        "add_tracks_to_playlist",
+        {"playlist_id": PL_ID, "track_uris": [f"spotify:track:{T1}"], "position": 2001, "dry_run": False},
+        raise_on_error=False,
+    )
+    assert result.is_error
+    assert "between 0 and 2000" in result.content[0].text
